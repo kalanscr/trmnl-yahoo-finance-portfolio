@@ -48,9 +48,8 @@ polling_url: |
   https://query1.finance.yahoo.com/v7/finance/spark?symbols={{ syms }}&range={{ chart_range | default: "1mo" }}&interval=1d
 polling_headers: User-Agent=Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36
   (KHTML, like Gecko) Chrome/120.0 Safari/537.36
-name: ETF Portfolio
-description: 'Your ETF portfolio at a glance: live value, daily change, value history
-  and allocation, from Yahoo Finance.'
+name: Yahoo Portfolio
+description: Portfolio value from Yahoo Finance
 refresh_interval: 60
 custom_fields:
 - keyname: holdings
