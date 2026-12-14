@@ -1,0 +1,19 @@
+# Local preview config for trmnlp (https://github.com/usetrmnl/trmnlp). Not uploaded to TRMNL.
+---
+watch:
+  - .trmnlp.yml
+  - src
+
+# Sample values for local preview
+custom_fields:
+  holdings: |-
+    DHHF 120
+    VGS 25
+    GHHF 40 @ 31.20
+    BGBL 60
+  exchange: ".AX"
+  chart_style: both
+  chart_range: 1mo
+
+variables:
+  trmnl: {}
