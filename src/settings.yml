@@ -1,6 +1,6 @@
 # TRMNL plugin settings (trmnlp format). Import via trmnlp push, or copy the pieces into the web editor.
 ---
-id: 569479
+id: 569511
 strategy: polling
 no_screen_padding: 'no'
 dark_mode: 'no'
