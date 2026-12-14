@@ -1,0 +1,20 @@
+# Uploads the plugin to TRMNL on every push to main (or when run by hand from the Actions tab).
+# Needs a repository secret named TRMNL_API_KEY. Overwrites the plugin's markup and settings on TRMNL.
+name: Deploy to TRMNL
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+jobs:
+  push:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+      - uses: ruby/setup-ruby@v1
+        with:
+          ruby-version: "4.0"
+      - run: gem install trmnl_preview
+      - run: trmnlp push --force
+        env:
+          TRMNL_API_KEY: ${{ secrets.TRMNL_API_KEY }}
