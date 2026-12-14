@@ -1,0 +1,97 @@
+# TRMNL plugin settings (trmnlp format). Import via trmnlp push, or copy the pieces into the web editor.
+---
+strategy: polling
+no_screen_padding: 'no'
+dark_mode: 'no'
+static_data: ''
+polling_verb: get
+framework_version: latest
+polling_url: |
+  {%- liquid
+    assign suffix = exchange | default: ".AX"
+    if suffix == "none"
+      assign suffix = ""
+    endif
+    assign raw = holdings | default: "DHHF 100" | upcase | newline_to_br | replace: "<BR />", "," | replace: "<br />", "," | strip_newlines | replace: ";", ","
+    assign syms = ""
+    assign entries = raw | split: ","
+    for entry in entries
+      assign e = entry | split: "#" | first | replace: ":", " " | replace: "=", " " | replace: "@", " @ " | replace: "$", " " | replace: "UNITS", " " | replace: "UNIT", " "
+      assign tokens = e | split: " "
+      assign sym = ""
+      assign has_units = false
+      assign after_at = false
+      for t in tokens
+        if t == "@"
+          assign after_at = true
+          continue
+        endif
+        assign digits_left = t | remove: "0" | remove: "1" | remove: "2" | remove: "3" | remove: "4" | remove: "5" | remove: "6" | remove: "7" | remove: "8" | remove: "9" | remove: "."
+        if digits_left == ""
+          assign has_units = true
+        elsif after_at == false
+          assign sym = t
+        endif
+      endfor
+      if sym == "" or has_units == false
+        continue
+      endif
+      unless sym contains "." or sym contains "^" or sym contains "=" or sym contains "-"
+        assign sym = sym | append: suffix
+      endunless
+      assign syms = syms | append: sym | append: ","
+    endfor
+    assign syms = syms | split: "," | uniq | join: ","
+  -%}
+  https://query1.finance.yahoo.com/v7/finance/spark?symbols={{ syms }}&range=1d&interval=1d
+  https://query1.finance.yahoo.com/v7/finance/spark?symbols={{ syms }}&range={{ chart_range | default: "1mo" }}&interval=1d
+polling_headers: User-Agent=Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36
+  (KHTML, like Gecko) Chrome/120.0 Safari/537.36
+name: ETF Portfolio
+description: 'Your ETF portfolio at a glance: live value, daily change, value history
+  and allocation, from Yahoo Finance.'
+refresh_interval: 60
+custom_fields:
+- keyname: holdings
+  field_type: text
+  name: Holdings
+  description: 'One ETF per line with your units, e.g. "VGS 25". Almost any format
+    works: "vgs:25", "VGS.AX = 25", "25 VGS", "ASX:VGS 25 units". Separate with new
+    lines, commas or semicolons. Add a purchase price to track gain, e.g. "GHHF 40
+    @ 31.20". Repeated tickers are added together. Anything after # is ignored. Don''t
+    use thousands separators (write 1500, not 1,500).'
+  placeholder: |-
+    DHHF 120
+    VGS 25
+    GHHF 40 @ 31.20
+    BGBL 60
+- keyname: exchange
+  field_type: select
+  name: Default exchange
+  description: Added to tickers that have no suffix, so VGS becomes VGS.AX.
+  options:
+  - ASX (Australia): ".AX"
+  - US (no suffix): none
+  - NZX (New Zealand): ".NZ"
+  - LSE (London): ".L"
+  - TSX (Canada): ".TO"
+  default: ".AX"
+- keyname: chart_style
+  field_type: select
+  name: Charts
+  options:
+  - Line and bar: both
+  - 'Line: value over time': line
+  - 'Bar: allocation': bar
+  - No charts: none
+  default: both
+- keyname: chart_range
+  field_type: select
+  name: Line chart period
+  options:
+  - 1 month: 1mo
+  - 3 months: 3mo
+  - 6 months: 6mo
+  - 1 year: 1y
+  - Year to date: ytd
+  default: 1mo

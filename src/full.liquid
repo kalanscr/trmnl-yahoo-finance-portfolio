@@ -1,0 +1,366 @@
+{%- comment -%}
+  ETF portfolio for TRMNL, using Yahoo Finance spark data.
+  IDX_0 = today's quotes (range=1d), IDX_1 = daily closes for the line chart.
+{%- endcomment -%}
+{%- liquid
+  assign cfg = trmnl.plugin_settings.custom_fields_values
+  assign suffix = cfg.exchange | default: ".AX"
+  if suffix == "none"
+    assign suffix = ""
+  endif
+  assign chart_style = cfg.chart_style | default: "both"
+  assign chart_range = cfg.chart_range | default: "1mo"
+  assign show_line = false
+  assign show_bar = false
+  if chart_style == "both" or chart_style == "line"
+    assign show_line = true
+  endif
+  if chart_style == "both" or chart_style == "bar"
+    assign show_bar = true
+  endif
+
+  assign results = IDX_0.spark.result | default: spark.result
+  assign history = IDX_1.spark.result
+  # find_by fails on a missing list, so fall back to empty lists when Yahoo sent nothing
+  assign empty_list = "" | split: ","
+  if results == blank
+    assign results = empty_list
+  endif
+  if history == blank
+    assign history = empty_list
+  endif
+
+  # ---- 1. Parse the holdings field into SYMBOL|UNITS|COST entries ----
+  # Accepts one holding per line or comma/semicolon separated, in almost any form:
+  # "VGS 25", "vgs:25", "VGS.AX = 25", "25 VGS", "ASX:VGS 25 units", "VGS 25 @ 98.50", "# comments".
+  # Symbols without an exchange suffix get the chosen exchange suffix (.AX by default).
+  # Repeated symbols (several parcels) are added together.
+  assign raw = cfg.holdings | default: "" | upcase | newline_to_br | replace: "<br />", "," | strip_newlines | replace: ";", ","
+  assign entries = raw | split: ","
+  assign parsed = ""
+  assign skipped = ""
+  for entry in entries
+    assign e = entry | split: "#" | first | replace: ":", " " | replace: "=", " " | replace: "@", " @ " | replace: "$", " " | replace: "UNITS", " " | replace: "UNIT", " "
+    assign tokens = e | split: " "
+    if tokens.size == 0
+      continue
+    endif
+    assign sym = ""
+    assign units = ""
+    assign cost = ""
+    assign after_at = false
+    for t in tokens
+      if t == "@"
+        assign after_at = true
+        continue
+      endif
+      assign digits_left = t | remove: "0" | remove: "1" | remove: "2" | remove: "3" | remove: "4" | remove: "5" | remove: "6" | remove: "7" | remove: "8" | remove: "9" | remove: "."
+      if digits_left == ""
+        if after_at
+          assign cost = t
+        elsif units == ""
+          assign units = t
+        endif
+      elsif after_at == false
+        assign sym = t
+      endif
+    endfor
+    if sym == "" or units == ""
+      assign skipped = skipped | append: entry | strip | append: "  "
+      continue
+    endif
+    unless sym contains "." or sym contains "^" or sym contains "=" or sym contains "-"
+      assign sym = sym | append: suffix
+    endunless
+    assign parsed = parsed | append: sym | append: "|" | append: units | append: "|" | append: cost | append: ";"
+  endfor
+  assign parsed_list = parsed | split: ";"
+-%}
+{%- liquid
+  # ---- unique symbol list (keeps the order you typed) ----
+  assign symbols = ""
+  for p in parsed_list
+    assign s = p | split: "|" | first
+    assign symbols = symbols | append: s | append: ","
+  endfor
+  assign symbols = symbols | split: "," | uniq
+
+  # ---- 2. Value each holding ----
+  # Records: SORTKEY|SYMBOL|UNITS|PRICE|VALUE|DAYCHANGE|DAYPCT|COSTVALUE
+  assign total = 0
+  assign daily_change = 0
+  assign cost_total = 0
+  assign cost_covered_value = 0
+  assign currency = ""
+  assign records = ""
+  assign missing = ""
+  for sym in symbols
+    assign units = 0
+    assign cost_value = 0
+    assign has_cost = false
+    for p in parsed_list
+      assign parts = p | split: "|"
+      if parts[0] == sym
+        assign units = units | plus: parts[1]
+        if parts[2] != blank
+          assign lot_cost = parts[1] | times: parts[2]
+          assign cost_value = cost_value | plus: lot_cost
+          assign has_cost = true
+        endif
+      endif
+    endfor
+    if units <= 0
+      continue
+    endif
+
+    assign quote = results | find_by: "symbol", sym
+    assign meta = quote.response[0].meta
+    if meta == nil or meta.regularMarketPrice == nil
+      assign missing = missing | append: sym | append: " "
+      continue
+    endif
+    if currency == ""
+      assign currency = meta.currency | default: ""
+    endif
+    assign price = meta.regularMarketPrice | times: 1.0
+    assign prev = meta.chartPreviousClose | default: meta.previousClose | default: price | times: 1.0
+    assign value = price | times: units
+    assign change = price | minus: prev | times: units
+    assign pct = 0
+    if prev > 0
+      assign pct = price | minus: prev | times: 100 | divided_by: prev
+    endif
+    assign total = total | plus: value
+    assign daily_change = daily_change | plus: change
+    if has_cost
+      assign cost_total = cost_total | plus: cost_value
+      assign cost_covered_value = cost_covered_value | plus: value
+    endif
+
+    assign sort_key = value | times: 100 | round | prepend: "000000000000000" | slice: -15, 15
+    assign records = records | append: sort_key | append: "|" | append: sym | append: "|" | append: units | append: "|" | append: price | append: "|" | append: value | append: "|" | append: change | append: "|" | append: pct | append: ";"
+  endfor
+  assign records = records | split: ";" | sort | reverse
+  assign held_count = records.size
+
+  assign previous_total = total | minus: daily_change
+  assign daily_pct = 0
+  if previous_total > 0
+    assign daily_pct = daily_change | times: 100 | divided_by: previous_total
+  endif
+  assign gain = cost_covered_value | minus: cost_total
+  assign gain_pct = 0
+  if cost_total > 0
+    assign gain_pct = gain | times: 100 | divided_by: cost_total
+  endif
+-%}
+{%- liquid
+  # ---- 3. Portfolio value history for the line chart ----
+  # Each day's close x your current units. Uses the shortest history among your holdings,
+  # so a newly listed ETF does not make earlier days look smaller.
+  assign n = 0
+  for rec in records
+    assign sym = rec | split: "|" | slice: 1 | first
+    assign h = history | find_by: "symbol", sym
+    assign ts = h.response[0].timestamp
+    if ts == nil
+      continue
+    endif
+    if n == 0 or ts.size < n
+      assign n = ts.size
+      assign ref_ts = ts
+    endif
+  endfor
+
+  assign line_points = ""
+  assign first_point = 0
+  if n > 1 and show_line
+    assign last_i = n | minus: 1
+    for i in (0..last_i)
+      assign day_total = 0
+      for rec in records
+        assign parts = rec | split: "|"
+        assign h = history | find_by: "symbol", parts[1]
+        assign closes = h.response[0].indicators.quote[0].close
+        assign idx = closes.size | minus: n | plus: i
+        assign prev_idx = idx | minus: 1
+        assign c = closes[idx] | default: closes[prev_idx] | default: parts[3] | times: 1.0
+        assign holding_point = c | times: parts[2]
+        assign day_total = day_total | plus: holding_point
+      endfor
+      if i == last_i
+        assign day_total = total
+      endif
+      if i == 0
+        assign first_point = day_total
+      endif
+      assign ms = ref_ts[i] | times: 1000
+      assign day_rounded = day_total | round: 2
+      assign line_points = line_points | append: "[" | append: ms | append: "," | append: day_rounded | append: "],"
+    endfor
+  endif
+  assign period_change = total | minus: first_point
+  assign period_pct = 0
+  if first_point > 0
+    assign period_pct = period_change | times: 100 | divided_by: first_point
+  endif
+
+  # ---- 4. Bar chart data: allocation by holding ----
+  assign bar_names = ""
+  assign bar_values = ""
+  for rec in records
+    assign parts = rec | split: "|"
+    assign short = parts[1] | remove: suffix
+    assign share = 0
+    if total > 0
+      assign share = parts[4] | times: 100 | divided_by: total | round: 1
+    endif
+    assign bar_names = bar_names | append: '"' | append: short | append: '",'
+    assign bar_values = bar_values | append: share | append: ","
+  endfor
+
+  assign range_label = chart_range | upcase | replace: "MO", "M" | replace: "YTD", "YTD"
+-%}
+
+<div class="layout layout--col gap--space-between">
+{%- if parsed_list.size == 0 %}
+  <div class="flex flex--col gap--small">
+    <span class="title">Add your holdings</span>
+    <span class="description">In the plugin settings, list each ETF and how many units you hold, one per line, e.g. <b>VGS 25</b>.</span>
+    {%- if skipped != "" %}<span class="label label--small">Could not read: {{ skipped }}</span>{% endif %}
+  </div>
+{%- elsif results == blank or results.size == 0 %}
+  <div class="flex flex--col gap--small">
+    <span class="title">No data from Yahoo Finance</span>
+    <span class="description">Check the polling URLs and the User-Agent polling header, then force a refresh.</span>
+  </div>
+{%- elsif held_count == 0 %}
+  <div class="flex flex--col gap--small">
+    <span class="title">No holdings found</span>
+    <span class="description">Add holdings like <b>VGS 25</b>, one per line, in the plugin settings.</span>
+    {%- if missing != "" %}<span class="label label--small">Yahoo has no price for: {{ missing }}</span>{% endif %}
+    {%- if skipped != "" %}<span class="label label--small">Could not read: {{ skipped }}</span>{% endif %}
+  </div>
+{%- else %}
+  <div class="grid grid--cols-4">
+    <div class="item col--span-2">
+      <div class="meta"></div>
+      <div class="content">
+        <span class="value value--large value--tnums">{{ total | number_to_currency }}</span>
+        <span class="label">Portfolio value{% if currency != "" %} · {{ currency }}{% endif %}</span>
+      </div>
+    </div>
+    <div class="item">
+      <div class="meta"></div>
+      <div class="content">
+        <span class="value value--small value--tnums">{% if daily_change >= 0 %}+{% else %}-{% endif %}{{ daily_change | abs | number_to_currency }}</span>
+        <span class="label">Today {% if daily_pct >= 0 %}+{% endif %}{{ daily_pct | round: 2 }}%</span>
+      </div>
+    </div>
+    <div class="item">
+      <div class="meta"></div>
+      <div class="content">
+        {%- if cost_total > 0 %}
+        <span class="value value--small value--tnums">{% if gain >= 0 %}+{% else %}-{% endif %}{{ gain | abs | number_to_currency }}</span>
+        <span class="label">Total gain {% if gain_pct >= 0 %}+{% endif %}{{ gain_pct | round: 1 }}%</span>
+        {%- elsif first_point > 0 %}
+        <span class="value value--small value--tnums">{% if period_change >= 0 %}+{% else %}-{% endif %}{{ period_change | abs | number_to_currency }}</span>
+        <span class="label">{{ range_label }} {% if period_pct >= 0 %}+{% endif %}{{ period_pct | round: 2 }}%</span>
+        {%- else %}
+        <span class="value value--small value--tnums">{{ held_count }}</span>
+        <span class="label">Holdings</span>
+        {%- endif %}
+      </div>
+    </div>
+  </div>
+
+  {%- if line_points != "" or show_bar %}
+  <div class="grid grid--cols-5" style="height: 150px;">
+    {%- if line_points != "" %}
+    <div id="portfolio-line" class="{% if show_bar %}col--span-3{% else %}col--span-5{% endif %}"></div>
+    {%- endif %}
+    {%- if show_bar %}
+    <div id="portfolio-bar" class="{% if line_points != "" %}col--span-2{% else %}col--span-5{% endif %}"></div>
+    {%- endif %}
+  </div>
+  {%- endif %}
+
+  <table class="table table--xsmall" data-table-limit="true">
+    <thead>
+      <tr>
+        <th><span class="title title--small">Holding</span></th>
+        <th><span class="title title--small">Units</span></th>
+        <th><span class="title title--small">Price</span></th>
+        <th><span class="title title--small">Today</span></th>
+        <th><span class="title title--small">Value</span></th>
+      </tr>
+    </thead>
+    <tbody>
+    {%- for rec in records %}
+      {%- assign parts = rec | split: "|" %}
+      {%- assign pct = parts[6] | times: 1.0 %}
+      <tr>
+        <td><span class="label">{{ parts[1] | remove: suffix }}</span></td>
+        <td><span class="label label--small">{{ parts[2] | times: 1 | number_with_delimiter }}</span></td>
+        <td><span class="label label--small">{{ parts[3] | number_to_currency }}</span></td>
+        <td><span class="label label--small">{% if pct >= 0 %}+{% endif %}{{ pct | round: 2 }}%</span></td>
+        <td><span class="label label--small">{{ parts[4] | number_to_currency }}</span></td>
+      </tr>
+    {%- endfor %}
+    </tbody>
+  </table>
+  {%- if missing != "" or skipped != "" %}
+  <span class="label label--small">{% if missing != "" %}No price for: {{ missing }}{% endif %}{% if skipped != "" %} Could not read: {{ skipped }}{% endif %}</span>
+  {%- endif %}
+{%- endif %}
+</div>
+
+<div class="title_bar">
+  <span class="title">ETF Portfolio</span>
+  <span class="instance">Yahoo Finance · {{ "now" | date: "%d %b %Y" }}</span>
+</div>
+
+{%- if held_count > 0 %}
+<script src="https://trmnl.com/js/highcharts/12.3.0/highcharts.js"></script>
+<script>
+  document.addEventListener("DOMContentLoaded", function () {
+    if (!window.Highcharts) return;
+    var ink = "#000000";
+    var text = { color: ink, fontSize: "14px" };
+    var base = {
+      title: { text: null }, credits: { enabled: false }, legend: { enabled: false },
+      tooltip: { enabled: false }, exporting: { enabled: false },
+      plotOptions: { series: { animation: false, enableMouseTracking: false, states: { hover: { enabled: false } } } }
+    };
+    function opts(el, extra) {
+      return Highcharts.merge(base, { chart: { animation: false, height: el.offsetHeight || 150, spacing: [6, 4, 2, 0] } }, extra);
+    }
+
+    var lineEl = document.getElementById("portfolio-line");
+    if (lineEl) {
+      Highcharts.chart(lineEl, opts(lineEl, {
+        chart: { type: "line" },
+        time: { timezone: "Australia/Sydney" },
+        xAxis: { type: "datetime", lineColor: ink, tickColor: ink, tickPixelInterval: 110,
+                 labels: { format: "{value:%e %b}", style: text } },
+        yAxis: { title: { text: null }, gridLineColor: ink, gridLineDashStyle: "Dot", tickAmount: 4,
+                 labels: { style: text, formatter: function () { return "$" + Highcharts.numberFormat(this.value / 1000, 1) + "k"; } } },
+        plotOptions: { line: { color: ink, lineWidth: 3, marker: { enabled: false } } },
+        series: [{ data: [{{ line_points | remove_last: "," }}] }]
+      }));
+    }
+
+    var barEl = document.getElementById("portfolio-bar");
+    if (barEl) {
+      Highcharts.chart(barEl, opts(barEl, {
+        chart: { type: "bar" },
+        xAxis: { categories: [{{ bar_names | remove_last: "," }}], lineColor: ink, tickLength: 0, labels: { style: text } },
+        yAxis: { visible: false, min: 0, maxPadding: 0.2 },
+        plotOptions: { bar: { color: ink, borderWidth: 0, pointPadding: 0.08, groupPadding: 0.04,
+                              dataLabels: { enabled: true, format: "{y}%", style: { color: ink, fontSize: "14px", fontWeight: "bold", textOutline: "none" } } } },
+        series: [{ data: [{{ bar_values | remove_last: "," }}] }]
+      }));
+    }
+  });
+</script>
+{%- endif %}
