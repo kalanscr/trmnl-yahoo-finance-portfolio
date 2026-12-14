@@ -1,6 +1,6 @@
-# TRMNL ETF Portfolio
+# TRMNL Yahoo Portfolio
 
-Your ETF portfolio at a glance on a [TRMNL](https://trmnl.com) e-ink display: total value, today's change, value over time and allocation, with prices from Yahoo Finance.
+Your investment portfolio at a glance on a [TRMNL](https://trmnl.com) e-ink display, for stocks, ETFs, crypto or anything else on Yahoo Finance: total value, today's change, value over time and allocation, with prices from Yahoo Finance.
 
 ![ETF Portfolio plugin on an 800×480 TRMNL screen](docs/preview.png)
 
@@ -20,7 +20,7 @@ Your ETF portfolio at a glance on a [TRMNL](https://trmnl.com) e-ink display: to
 
 ### Option A: TRMNL web editor (no tools needed)
 
-1. In TRMNL, go to **Plugins → Private Plugin → Add new** and name it "ETF Portfolio".
+1. In TRMNL, go to **Plugins → Private Plugin → Add new** and name it "Yahoo Portfolio".
 2. Set **Strategy** to *Polling*.
 3. **Form fields:** open the custom fields (form builder) editor and paste the `custom_fields:` list from [`src/settings.yml`](src/settings.yml): everything under `custom_fields:`, without that key.
 4. **Polling URL:** paste the whole `polling_url` block from [`src/settings.yml`](src/settings.yml), from `{%- liquid` down to the two `https://…` lines.
@@ -36,11 +36,11 @@ Your ETF portfolio at a glance on a [TRMNL](https://trmnl.com) e-ink display: to
 With [trmnlp](https://github.com/usetrmnl/trmnlp), TRMNL's plugin dev tool:
 
 ```bash
-git clone https://github.com/YOUR-USERNAME/trmnl-etf-portfolio.git
+git clone https://github.com/kalanscr/trmnl-yahoo-finance-portfolio.git
 ```
 
 ```bash
-cd trmnl-etf-portfolio
+cd trmnl-yahoo-finance-portfolio
 ```
 
 ```bash
@@ -56,6 +56,13 @@ trmnlp login
 ```bash
 trmnlp push
 ```
+
+## Deploying from GitHub
+
+`.github/workflows/trmnl.yml` uploads the plugin to TRMNL on every commit to `main`. To use it with your own copy:
+
+1. Set `id:` at the top of `src/settings.yml` to your plugin's ID (the number in its TRMNL URL), or delete the line to create a new plugin.
+2. In your repository, add a secret named `TRMNL_API_KEY` (Settings → Secrets and variables → Actions) containing your [TRMNL API key](https://trmnl.com/account/developer/edit).
 
 ## Entering holdings
 
@@ -81,6 +88,10 @@ Tickers without a suffix get the **Default exchange** suffix (`.AX` for the ASX)
 | Default exchange | ASX, US, NZX, LSE, TSX | ASX |
 | Charts | Line and bar, Line, Bar, None | Line and bar |
 | Line chart period | 1 month, 3 months, 6 months, 1 year, Year to date | 1 month |
+
+## Mixing markets
+
+All holdings are added together in their own currencies, with no conversion. A portfolio in one currency, such as all ASX or all US, is accurate. A mix of AUD and USD holdings is not. London (`.L`) prices are quoted in pence.
 
 ## How it works
 
